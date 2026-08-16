@@ -1,0 +1,35 @@
+name: CI
+on: [push, pull_request]
+
+jobs:
+  contract-smoke-test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Start the stack
+        run: docker compose up -d --build
+      - name: Wait for health
+        run: |
+          for i in $(seq 1 60); do
+            curl -fsS http://localhost:8080/health && exit 0
+            sleep 2
+          done
+          docker compose logs
+          exit 1
+      - name: Ingest a batch
+        run: |
+          curl -fsS -X POST http://localhost:8080/logs \
+            -H 'content-type: application/json' \
+            -d '{"logs":[{"timestamp":"'"$(date -u +%Y-%m-%dT%H:%M:%SZ)"'","level":"error","service":"checkout","message":"payment declined","attributes":{"user_id":"42"}}]}' \
+            | tee /dev/stderr | grep -q '"accepted":1'
+      - name: Query and aggregate
+        run: |
+          curl -fsS 'http://localhost:8080/logs?service=checkout&q=declined&attr.user_id=42&limit=10' | grep -q '"logs"'
+          curl -fsS "http://localhost:8080/logs/aggregate?since=$(date -u -d '-1 hour' +%Y-%m-%dT%H:%M:%SZ)&until=$(date -u -d '+1 hour' +%Y-%m-%dT%H:%M:%SZ)&bucket=1m&group_by=service" | grep -q '"buckets"'
+      - name: Reject invalid input
+        run: |
+          test "$(curl -s -o /dev/null -w '%{http_code}' 'http://localhost:8080/logs?limit=0')" = 400
+          test "$(curl -s -o /dev/null -w '%{http_code}' 'http://localhost:8080/logs?cursor=nope')" = 400
+      - name: Tear down
+        if: always()
+        run: docker compose down -v

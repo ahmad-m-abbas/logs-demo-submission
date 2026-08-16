@@ -1,0 +1,23 @@
+services:
+  app:
+    build: .
+    environment:
+      DATABASE_URL: postgres://logs:logs@postgres:5432/logs
+      RETENTION_DAYS: "30"
+    ports:
+      - "8080:8080"
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: logs
+      POSTGRES_USER: logs
+      POSTGRES_PASSWORD: logs
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U logs -d logs"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
